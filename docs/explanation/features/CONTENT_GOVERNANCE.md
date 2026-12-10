@@ -66,6 +66,8 @@ flowchart LR
 
 Retrieved chunks are **never** re-scanned at chat time. They passed at upload.
 
+**Fourth checkpoint: outbound web search** ([#992](https://github.com/microsoft/simplechat/issues/992); community PR [#917](https://github.com/microsoft/simplechat/pull/917)). Chat web search sends only the current message, with no history or documents (`build_web_search_query_text` in `route_backend_chats.py`). Text pasted into that message still goes out as typed. Deep Research queries are planned by a model from the message. Orchestration `web_search` steps send a query written by the planner, which can see the conversation (`run_web_search` in `functions_orchestration_adapters.py`). Screen the final query string at the single point where it leaves (`perform_web_search`), so every path is covered. Use the same rules and actions: block, mask, flag. Run regex locally and make at most one AI call per query.
+
 ### 2.2 Scan once, trust the hash
 
 Each screening result is keyed by **content hash + policy version**.

@@ -1,7 +1,8 @@
 # Map raster layers
 
 Implemented in version: **1.0.368** (the layer contract and the shared map server's part) **1.0.378** (tiles),
-**1.0.385** (agent functions), **1.0.407** (the layers drawer in V2) and **1.0.429** (comparing two layers in V2).
+**1.0.385** (agent functions), **1.0.407** (the layers drawer in V2), **1.0.427** (the classic interface), **1.0.429**
+(comparing two layers in V2) and **1.0.430** (comparing in the classic interface).
 
 GitHub issues: [#2268](https://github.com/microsoft/simplechat/issues/2268) and
 [#2274](https://github.com/microsoft/simplechat/issues/2274), part of
@@ -21,10 +22,9 @@ basemap and its features. The feature is built in steps:
 | The tile route, and the token that lets a browser load a layer's tiles | Built in 1.0.378 |
 | Agent functions that add, change and remove layers | Built in 1.0.385 |
 | The layers drawer, and layers on maps, in V2 | Built in 1.0.407 |
+| Layers in the classic interface | Built in 1.0.427 |
 | Comparing two layers, and the strip of dates, in V2 | Built in 1.0.429 |
-| Layers in the classic interface | Not built yet |
-
-**The classic interface doesn't draw layers yet.** With the setting on, people who use it see the map without its imagery.
+| Comparing two layers in the classic interface | Built in 1.0.430 |
 
 ## How a layer is described
 
@@ -162,6 +162,18 @@ imagery layers. The drawer it opens is the same in both places.
 - The imagery's attribution is shown on the map while the layer is.
 
 ![A layer whose tiles failed, with the reason and Try again](../../images/map-layers/layers-drawer-problem.png)
+
+## The classic interface
+
+The shared map's own page has **Background** and **Imagery** sections beside the map, and each layer's legend under
+**Legend**. A map in a message has the same controls under it, in **Layers**.
+
+![The classic shared map page, with the background, three imagery layers and their legends beside the map](../../images/map-layers/classic-viewer.png)
+
+![A map in a classic message with its Layers section open](../../images/map-layers/classic-message.png)
+
+They behave as in V2: only the reader sees a change, a failed layer says why, and a token that ended is renewed. Choices on
+a shared map are kept under the same name in the browser, so both interfaces show that map the same way.
 
 ## Comparing two layers
 
@@ -331,6 +343,7 @@ In **Admin Settings**, **Actions**, **Imagery Layers on Maps**:
 | `application/single_app/functions_planetary_computer.py` | Reads one scene's tile from either catalog. |
 | `application/v2_ui/src/lib/mapLayers.ts`, `mapLayerPreferences.ts` | The browser's reader of a layer, its dates and legends, and a reader's saved choices. |
 | `application/v2_ui/src/components/chat/mapImagery.ts`, `useMapLayers.ts`, `MapLayersDrawer.tsx` | Drawing the tiles, the choices in use, and the drawer. Used by `SharedMapPanel.tsx` and `InlineMapCard.tsx`. |
+| `application/single_app/static/js/map-layers.js`, `map-layers-view.js` | The classic copies of the reader, choices and drawing, with the classic controls. Used by `shared-map-viewer.js` and `chat-inline-maps.js`. |
 | `application/v2_ui/src/lib/mapCompare.ts`, `components/chat/MapSwipe.tsx`, `MapDateStrip.tsx` | Which layers are compared and in what order, the divider with its labels, and the strip of dates. |
 | `application/single_app/functions_shared_maps.py` | The client's layer calls. It checks a layer before it sends it. |
 
@@ -346,10 +359,11 @@ In **Admin Settings**, **Actions**, **Imagery Layers on Maps**:
   what is passed on when a catalog fails.
 - `functional_tests/test_shared_map_server_integration.py`: a layer sent by SimpleChat's client comes back unchanged.
 
-- `functional_tests/test_v2_map_layers_logic.mjs`: the browser's reader on every case in the shared list, dates, legends,
-  saved choices, and what happens when a token ends.
+- `functional_tests/test_v2_map_layers_logic.mjs`: both interfaces' readers on every case in the shared list, dates,
+  legends, saved choices, and what happens when a token ends or a layer is tried again.
 - `ui_tests/test_v2_shared_map_layers_drawer.py` and `ui_tests/test_v2_inline_map_layers.py`: the drawer in Chromium on both
   kinds of map, with synthetic tiles.
+- `ui_tests/test_classic_map_layers.py`: the classic page and a map in a classic message, the same way.
 
 - `functional_tests/test_map_compare.py` and `test_v2_map_compare_logic.mjs`: the agent function, the setting, the pair a map
   in an answer opens with, date order, what stands in for a missing layer, and what is kept.
@@ -359,9 +373,10 @@ In **Admin Settings**, **Actions**, **Imagery Layers on Maps**:
 ## Known limitations
 
 - Compare shows two layers at a time. It doesn't play through dates or measure what changed.
-- Compare is in the V2 interface only. The classic interface doesn't draw layers yet.
-
-- The drawer was tested with synthetic tiles. It hasn't been run against a live catalog or a deployed SimpleChat yet.
+- The classic interface compares on a shared map's own page, not on a map in a message.
+- The classic pages load scripts without a build, so they have their own copy of the layer code. The same checks run on
+  both copies.
+- Both interfaces were tested with synthetic tiles. Neither has been run against a live catalog or a deployed SimpleChat yet.
 - A map in an answer whose result isn't stored separately can't get a new token by itself. After 30 minutes its imagery
   needs the page reloaded.
 

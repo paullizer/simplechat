@@ -366,7 +366,8 @@ a version ([Map Ask AI and history](MAP_ASK_AI_AND_HISTORY.md)). All feature tex
 ### Classic UI
 
 The change card renders as a compact card that opens a full-page viewer at `/maps/<map_id>`. The docked panel is V2
-only.
+only. From 1.0.427 that page also has the map's background, imagery and legends
+([Map raster layers](MAP_RASTER_LAYERS.md)).
 
 ### Workflows
 

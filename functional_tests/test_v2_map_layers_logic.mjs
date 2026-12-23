@@ -1,7 +1,7 @@
 // test_v2_map_layers_logic.mjs
-// Version: 1.0.407
+// Version: 1.0.427
 // Implemented in: 1.0.407
-// Executes the real V2 layer helpers: the browser's reader accepts and refuses exactly what the server's does
+// Executes the real layer helpers of both interfaces, V2 and classic (from 1.0.427), with the same checks: the browser's reader accepts and refuses exactly what the server's does
 // (the shared case file), a map can't name an address for its tiles, dates and legends read as they should, a
 // reader's choices are kept per person and map and follow the map where they match it, and the imagery drawing
 // asks for the map again once when a token runs out.
@@ -10,8 +10,16 @@ import './test_support/tsResolve.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const layers = await import('../application/v2_ui/src/lib/mapLayers.ts');
-const prefs = await import('../application/v2_ui/src/lib/mapLayerPreferences.ts');
+globalThis.window ??= globalThis;
+const classic = await import('../application/single_app/static/js/map-layers.js');
+const COPIES = {
+    V2: {
+        layers: await import('../application/v2_ui/src/lib/mapLayers.ts'),
+        prefs: await import('../application/v2_ui/src/lib/mapLayerPreferences.ts'),
+        view: await import('../application/v2_ui/src/components/chat/mapImagery.ts'),
+    },
+    classic: { layers: classic, prefs: classic, view: await import('../application/single_app/static/js/map-layers-view.js') },
+};
 const inline = await import('../application/v2_ui/src/lib/inlineMaps.ts');
 
 const CASES = JSON.parse(readFileSync(new URL('./test_support/map_layer_contract_cases.json', import.meta.url), 'utf-8'));
@@ -20,7 +28,7 @@ const [SCENE, MOSAIC] = CASES.accepted.map((entry) => entry.layer);
 const RAMP = CASES.accepted.find((entry) => entry.name === 'a ramp legend').layer.legend;
 const stored = (overrides = {}) => ({ ...SCENE, id: 'L-0001', status: 'active', created_version: 2, tile_token: TOKEN, ...overrides });
 
-const tests = {
+const checks = ({ layers, prefs, view }) => ({
     'the reader agrees with the server on every contract case'() {
         for (const { name, layer } of CASES.accepted) assert.ok(layers.readRasterLayer(layer), `should accept ${name}`);
         for (const { name, layer } of CASES.refused) assert.equal(layers.readRasterLayer(layer), null, `should refuse ${name}`);
@@ -123,8 +131,7 @@ const tests = {
         assert.equal(inline.inlineMapTileTemplate(map, 'evil&x=1'), map.tileUrlTemplate);
     },
     async 'an expired token reads the map again once, and one that never works says so'() {
-        globalThis.window ??= globalThis;
-        const { createMapImagery } = await import('../application/v2_ui/src/components/chat/mapImagery.ts');
+        const { createMapImagery } = view;
         const sources = [];
         class XYZ { constructor(options) { Object.assign(this, options); sources.push(this); } setUrl(url) { this.url = url; } refresh() { this.refreshed = true; } }
         class Tile { on() {} setVisible() {} setOpacity() {} setZIndex() {} }
@@ -170,10 +177,11 @@ const tests = {
         assert.equal(sources.length, 1);
         imagery.dispose();
     },
-};
+});
 
 let failed = 0;
-for (const [name, run] of Object.entries(tests)) {
+const runs = Object.entries(COPIES).flatMap(([copy, modules]) => Object.entries(checks(modules)).map(([name, run]) => [`${copy}: ${name}`, run]));
+for (const [name, run] of runs) {
     try {
         await run();
         console.log(`ok - ${name}`);

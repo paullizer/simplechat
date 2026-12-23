@@ -3099,6 +3099,38 @@ ol {
   color: rgba(248, 250, 252, 0.88);
 }
 
+.inline-map-credits {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  z-index: 1;
+  max-width: 70%;
+  background: rgba(0, 0, 0, 0.6);
+  color: #fff;
+  font-size: 0.65rem;
+  padding: 0.1rem 0.4rem;
+  pointer-events: none;
+}
+
+.inline-map-layers {
+  padding: 0.6rem 1rem 0;
+  font-size: 0.85rem;
+}
+
+.inline-map-layers-controls {
+  padding-top: 0.5rem;
+  max-width: 26rem;
+}
+
+.map-layers-ramp {
+  height: 0.6rem;
+}
+
+.map-layers-swatch {
+  width: 0.75rem;
+  height: 0.75rem;
+}
+
 .inline-map-footer {
   display: flex;
   align-items: center;

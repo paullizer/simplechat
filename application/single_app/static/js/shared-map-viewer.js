@@ -10,8 +10,11 @@
 // textContent. Tiles come only from SimpleChat's tile route, and the map is drawn on black where a
 // tile is missing.
 //
-// The list of changes, with undo and restore, is in shared-map-history.js.
+// The background, the imagery layers and their legends are in map-layers-view.js. What someone sets there is how
+// they see the map, kept in their browser. The list of changes, with undo and restore, is in shared-map-history.js.
 
+import { basemapOptions, NO_BASEMAP, readMapLayers } from "./map-layers.js";
+import { createMapLayers } from "./map-layers-view.js";
 import { createMapHistory } from "./shared-map-history.js";
 
 const MAP_ID_PATTERN = /^map-[0-9a-f]{20}$/;
@@ -23,6 +26,9 @@ const HIGHLIGHT_COLOR = "#ffd43b";
 const HIGHLIGHT_MILLISECONDS = 4000;
 const LIVE_REDRAW_DELAY_MILLISECONDS = 400;
 const TIMELINE_DELAY_MILLISECONDS = 250;
+// Above every imagery layer.
+const FEATURES_Z_INDEX = 1000;
+const MAX_ZOOM = 15;
 
 const root = document.getElementById("shared-map-viewer");
 const mapId = root?.dataset.mapId || "";
@@ -163,7 +169,9 @@ function readSnapshot(raw) {
     return {
         title: safeText(raw.title, "Shared map"),
         summary: safeText(raw.summary),
-        tileUrlTemplate: `/api/shared-maps/tiles/${tileset}/{z}/{x}/{y}`,
+        basemap: tileset,
+        basemaps: basemapOptions(raw.basemaps, tileset),
+        layers: readMapLayers(raw.layers),
         attribution: safeText(raw.tile_attribution),
         version: finite(raw.version) || 1,
         asOfVersion: finite(raw.as_of_version) || finite(raw.version) || 1,
@@ -183,6 +191,7 @@ function readSnapshot(raw) {
 
 let olMap = null;
 let vectorSource = null;
+let mapLayers = null;
 let overlay = null;
 let pinned = false;
 
@@ -231,7 +240,7 @@ function hidePopup() {
     overlay?.setPosition(undefined);
 }
 
-function createMap(snapshot) {
+function createMap() {
     const ol = window.ol;
     if (!ol?.Map) {
         throw new Error("OpenLayers is not available.");
@@ -244,17 +253,33 @@ function createMap(snapshot) {
         offset: [0, -12],
         stopEvent: true,
     });
+    const background = new ol.layer.Tile({ source: null });
     olMap = new ol.Map({
         target,
-        layers: [
-            new ol.layer.Tile({
-                source: new ol.source.XYZ({ url: snapshot.tileUrlTemplate, crossOrigin: "anonymous", maxZoom: 15 }),
-            }),
-            new ol.layer.Vector({ source: vectorSource }),
-        ],
+        layers: [background, new ol.layer.Vector({ source: vectorSource, zIndex: FEATURES_Z_INDEX })],
         overlays: [overlay],
-        view: new ol.View({ center: ol.proj.fromLonLat([0, 20]), zoom: 2, maxZoom: 15 }),
+        view: new ol.View({ center: ol.proj.fromLonLat([0, 20]), zoom: 2, maxZoom: MAX_ZOOM }),
         controls: ol.control.defaults.defaults({ attribution: false }),
+    });
+    mapLayers = createMapLayers({
+        ol,
+        olMap,
+        elements: {
+            background: element("shared-map-background"),
+            imagery: element("shared-map-imagery"),
+            legend: element("shared-map-imagery-legend"),
+            credits: element("shared-map-imagery-credits"),
+            reset: element("shared-map-layers-reset"),
+        },
+        remember: { userId: window.current_user_id || "", mapId },
+        onBasemap: (tileset) => background.setSource(tileset === NO_BASEMAP ? null : new ol.source.XYZ({
+            url: `/api/shared-maps/tiles/${tileset}/{z}/{x}/{y}`, crossOrigin: "anonymous", maxZoom: MAX_ZOOM,
+        })),
+        // Tile tokens run out while the page is open. Reading the map again brings new ones.
+        onExpired: () => {
+            loadSnapshot();
+            return true;
+        },
     });
     olMap.on("pointermove", (event) => {
         if (event.dragging) {
@@ -338,9 +363,11 @@ function drawFeatures() {
         });
     vectorSource.clear();
     vectorSource.addFeatures(drawn);
-    if (!state.fitted && drawn.length > 0) {
+    // A map with no features opens on its imagery.
+    const extent = drawn.length > 0 ? vectorSource.getExtent() : snapshot.features.length > 0 ? null : mapLayers.extent();
+    if (!state.fitted && extent) {
         state.fitted = true;
-        olMap.getView().fit(vectorSource.getExtent(), { padding: [40, 40, 40, 40], maxZoom: 15, duration: 0 });
+        olMap.getView().fit(extent, { padding: [40, 40, 40, 40], maxZoom: MAX_ZOOM, duration: 0 });
     }
 }
 
@@ -467,7 +494,7 @@ async function loadSnapshot({ highlightSince = null } = {}) {
         }
         if (!olMap) {
             try {
-                createMap(snapshot);
+                createMap();
             } catch (error) {
                 showAlert("This map could not be drawn in this browser. Everything it shows is listed beside it.");
             }
@@ -475,6 +502,8 @@ async function loadSnapshot({ highlightSince = null } = {}) {
         renderHeader();
         renderPhases();
         renderLegendAndList();
+        mapLayers?.update(snapshot);
+        element("shared-map-imagery-section").classList.toggle("d-none", snapshot.layers.length === 0);
         drawFeatures();
         if (historyVersion !== snapshot.version) {
             historyVersion = snapshot.version;

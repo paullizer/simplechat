@@ -213,6 +213,15 @@ It has the divider and the drawer, and no strip.
 
 ![A map inside an answer comparing two dates](../../images/map-layers/compare-inline.png)
 
+### In the classic interface
+
+A shared map's own page has **Compare two layers** under **Imagery**. The divider, its keys and the labels are the same as in
+V2. A list for each side has the dates in order, then the layers without one. There's no strip of pictures.
+
+![The classic shared map page comparing June with August, with a list of dates for each side](../../images/map-layers/classic-compare.png)
+
+**Open comparison** on a reply opens that page with the same two layers. A map in a classic message doesn't compare.
+
 ### What is kept
 
 ```mermaid
@@ -367,6 +376,7 @@ In **Admin Settings**, **Actions**, **Imagery Layers on Maps**:
 
 - `functional_tests/test_map_compare.py` and `test_v2_map_compare_logic.mjs`: the agent function, the setting, the pair a map
   in an answer opens with, date order, what stands in for a missing layer, and what is kept.
+- `ui_tests/test_classic_map_compare.py`: the classic page, the same way.
 - `ui_tests/test_v2_map_compare.py` and `ui_tests/test_v2_map_compare_chat.py`: the colors drawn on each side of the divider,
   dragging, the keyboard, the strip, leaving compare, a phone's width, and opening a comparison from a reply.
 

@@ -710,10 +710,16 @@ function createSharedMapChangeCard(citation, conversationId) {
     const versionLabel = document.createElement("span");
     versionLabel.textContent = Number.isFinite(version) && version > 0 ? `Version ${version}` : "";
     footer.append(versionLabel);
+    // The two layers a reply compared. The page that opens reads and checks them again.
+    const compared = result.compare && typeof result.compare === "object" ? [result.compare.left, result.compare.right] : [];
+    const comparison = compared.length === 2 && compared.every((id) => /^L-\d{4,7}$/.test(String(id || ""))) ? compared.join(",") : "";
     const link = (label, withVersion, className) => {
         const query = new URLSearchParams({ conversation_id: conversationId });
         if (withVersion && Number.isFinite(version) && version > 0) {
             query.set("version", String(version));
+        }
+        if (withVersion && comparison) {
+            query.set("compare", comparison);
         }
         const anchor = document.createElement("a");
         anchor.className = className;
@@ -726,7 +732,7 @@ function createSharedMapChangeCard(citation, conversationId) {
     const actions = document.createElement("span");
     actions.className = "ms-auto d-flex gap-2";
     actions.append(
-        link("Open map at this point", true, "btn btn-sm btn-link p-0"),
+        link(comparison ? "Open comparison" : "Open map at this point", true, "btn btn-sm btn-link p-0"),
         link("Open live map", false, "btn btn-sm btn-outline-primary py-0"),
     );
     footer.append(actions);

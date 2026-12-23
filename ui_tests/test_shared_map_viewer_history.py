@@ -37,13 +37,13 @@ TYPES = {".js": "text/javascript", ".css": "text/css", ".woff2": "font/woff2", "
 SCREENSHOTS = os.environ.get("SIMPLECHAT_DOC_SCREENSHOTS", "")
 
 
-def viewer_page():
+def viewer_page(**context):
     environment = Environment(
         loader=DictLoader({"base.html": BASE, "viewer.html": TEMPLATE.read_text(encoding="utf-8")}), autoescape=True,
     )
     return environment.get_template("viewer.html").render(
         map_id=MAP_ID, conversation_id="conv-1", document_id="", workspace="", as_of_version="",
-        app_settings={"app_title": "SimpleChat"}, url_for=lambda _endpoint, filename: f"/static/{filename}",
+        app_settings={"app_title": "SimpleChat"}, url_for=lambda _endpoint, filename: f"/static/{filename}", **context,
     )
 
 

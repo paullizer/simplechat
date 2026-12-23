@@ -13,7 +13,7 @@
 // The background, the imagery layers and their legends are in map-layers-view.js. What someone sets there is how
 // they see the map, kept in their browser. The list of changes, with undo and restore, is in shared-map-history.js.
 
-import { basemapOptions, NO_BASEMAP, readMapLayers } from "./map-layers.js";
+import { basemapOptions, NO_BASEMAP, readComparePair, readMapLayers } from "./map-layers.js";
 import { createMapLayers } from "./map-layers-view.js";
 import { createMapHistory } from "./shared-map-history.js";
 
@@ -240,6 +240,12 @@ function hidePopup() {
     overlay?.setPosition(undefined);
 }
 
+/** The two layers a link asked to compare, as compare=L-0001,L-0002, or null. */
+function comparisonAsked() {
+    const [left, right] = (new URLSearchParams(window.location.search).get("compare") || "").split(",");
+    return readComparePair({ left, right });
+}
+
 function createMap() {
     const ol = window.ol;
     if (!ol?.Map) {
@@ -270,7 +276,11 @@ function createMap() {
             legend: element("shared-map-imagery-legend"),
             credits: element("shared-map-imagery-credits"),
             reset: element("shared-map-layers-reset"),
+            // The page has these only while comparing is allowed.
+            compare: element("shared-map-compare"),
+            divider: element("shared-map-divider"),
         },
+        asked: comparisonAsked(),
         remember: { userId: window.current_user_id || "", mapId },
         onBasemap: (tileset) => background.setSource(tileset === NO_BASEMAP ? null : new ol.source.XYZ({
             url: `/api/shared-maps/tiles/${tileset}/{z}/{x}/{y}`, crossOrigin: "anonymous", maxZoom: MAX_ZOOM,

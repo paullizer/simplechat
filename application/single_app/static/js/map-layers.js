@@ -1,8 +1,8 @@
 // map-layers.js
 // Imagery layers in the classic interface: reading them, their dates and legends, and one reader's choices.
 //
-// This is the classic copy of the V2 modules mapLayers.ts and mapLayerPreferences.ts, because classic pages load
-// their scripts without a build. test_v2_map_layers_logic.mjs runs the same checks on both, so change them together.
+// This is the classic copy of the V2 modules mapLayers.ts, mapLayerPreferences.ts and mapCompare.ts, because classic pages load
+// their scripts without a build. test_v2_map_layers_logic.mjs and test_v2_map_compare_logic.mjs run the same checks on both, so change them together.
 // Both follow the layer contract in map_layer_contract.py: a layer never holds an address, a layer that breaks the
 // contract isn't drawn, and a tile is only ever asked for from SimpleChat's own route.
 //
@@ -325,7 +325,8 @@ function readChoices(raw) {
             ...(typeof opacity === 'number' && opacity >= 0 && opacity <= 1 ? { opacity } : {}),
         };
     }
-    return { basemap: typeof raw.basemap === 'string' ? raw.basemap : '', layers };
+    const compare = readCompareChoice(raw.compare);
+    return { basemap: typeof raw.basemap === 'string' ? raw.basemap : '', layers, ...(compare ? { compare } : {}) };
 }
 
 function readAll(store, userId) {
@@ -341,8 +342,9 @@ function readAll(store, userId) {
     }
 }
 
+/** Whether the map looks different from how it was made. A pair that isn't being compared now doesn't count. */
 export function hasChoices(choices) {
-    return Boolean(choices.basemap) || Object.keys(choices.layers).length > 0;
+    return Boolean(choices.basemap) || Object.keys(choices.layers).length > 0 || Boolean(choices.compare?.on);
 }
 
 export function readMapLayerChoices(userId, mapId, store = browserStore()) {
@@ -355,7 +357,7 @@ export function saveMapLayerChoices(userId, mapId, choices, store = browserStore
         return;
     }
     const { [mapId]: _previous, ...others } = readAll(store, userId);
-    const kept = Object.entries({ ...others, ...(hasChoices(choices) ? { [mapId]: { ...choices, at: now } } : {}) })
+    const kept = Object.entries({ ...others, ...(hasChoices(choices) || choices.compare ? { [mapId]: { ...choices, at: now } } : {}) })
         .sort(([, left], [, right]) => right.at - left.at)
         .slice(0, MAX_REMEMBERED_MAPS);
     try {
@@ -380,10 +382,124 @@ export function chooseBasemap(choices, basemap, mapBasemap) {
     return { ...choices, basemap: basemap === mapBasemap ? '' : basemap };
 }
 
-export function shownLayers(layers, choices) {
+/** The layers as this reader sees them. While two are compared, only those two are shown. */
+export function shownLayers(layers, choices, pair = null) {
     return layers.map((layer) => ({
         ...layer,
-        shown: choices.layers[layer.id]?.visible ?? layer.visible,
+        shown: pair
+            ? layer.id === pair.left || layer.id === pair.right
+            : choices.layers[layer.id]?.visible ?? layer.visible,
         shownOpacity: choices.layers[layer.id]?.opacity ?? layer.opacity,
     }));
+}
+
+/* ------------------------------------------------------------------------ */
+/* Comparing two layers                                                     */
+/* ------------------------------------------------------------------------ */
+
+export const DIVIDER_START = 0.5;
+export const DIVIDER_STEP = 0.02;
+export const DIVIDER_LARGE_STEP = 0.1;
+
+const LAYER_REFERENCE = /^(?:L-[0-9]{4,7}|layer-[0-9]{1,2})$/;
+
+/** A pair an action or a link named, or null. The two sides are never the same layer. */
+export function readComparePair(raw) {
+    if (!isRecord(raw)) {
+        return null;
+    }
+    const { left, right } = raw;
+    return typeof left === 'string' && typeof right === 'string' && left !== right
+        && LAYER_REFERENCE.test(left) && LAYER_REFERENCE.test(right)
+        ? { left, right }
+        : null;
+}
+
+/** A compare setting kept in the browser, or null when it can't be used. */
+export function readCompareChoice(raw) {
+    const pair = readComparePair(raw);
+    if (!pair || !isRecord(raw)) {
+        return null;
+    }
+    const { on, position } = raw;
+    return {
+        ...pair,
+        on: on === true,
+        position: typeof position === 'number' && position >= 0 && position <= 1 ? position : DIVIDER_START,
+    };
+}
+
+/** The layers that can be compared: the ones this reader can load. */
+export function comparableLayers(layers) {
+    return layers.filter((layer) => layer.tileToken);
+}
+
+/** The layers that have a date, oldest first. Layers of one date stay in the order they lie on the map. */
+export function datedLayers(layers) {
+    return comparableLayers(layers)
+        .flatMap((layer) => {
+            const date = layerDate(layer);
+            return date ? [{ layer, ...date }] : [];
+        })
+        .sort((left, right) => left.at - right.at);
+}
+
+/** Oldest on the left and newest on the right, or the bottom and top layers when the dates don't say. */
+function startingPair(layers) {
+    const dated = datedLayers(layers).map((entry) => entry.layer);
+    const from = dated.length > 1 ? dated : comparableLayers(layers);
+    return from.length > 1 ? { left: from[0].id, right: from[from.length - 1].id } : null;
+}
+
+/** The layer to stand in on a side, beside the one that stays: the closest in date, and older on the left where it can be. */
+function standIn(layers, stays, side) {
+    const others = comparableLayers(layers).filter((layer) => layer.id !== stays);
+    const anchor = datedLayers(layers).find((entry) => entry.layer.id === stays);
+    const dated = datedLayers(others);
+    if (!anchor || dated.length === 0) {
+        return (side === 'left' ? others[0] : others[others.length - 1]).id;
+    }
+    const inOrder = dated.filter((entry) => (side === 'left' ? entry.at <= anchor.at : entry.at >= anchor.at));
+    return (inOrder.length ? inOrder : dated)
+        .reduce((best, entry) => (Math.abs(entry.at - anchor.at) < Math.abs(best.at - anchor.at) ? entry : best))
+        .layer.id;
+}
+
+/** The pair to show for these layers, or null when there are fewer than two to compare. */
+export function resolveComparePair(layers, wanted) {
+    const usable = comparableLayers(layers);
+    if (usable.length < 2) {
+        return null;
+    }
+    const has = (id) => usable.some((layer) => layer.id === id);
+    if (!wanted || (!has(wanted.left) && !has(wanted.right)) || wanted.left === wanted.right) {
+        return startingPair(layers);
+    }
+    return {
+        left: has(wanted.left) ? wanted.left : standIn(layers, wanted.right, 'left'),
+        right: has(wanted.right) ? wanted.right : standIn(layers, wanted.left, 'right'),
+    };
+}
+
+/** The pair with a layer put on one side. Choosing the other side's layer swaps the two. */
+export function putOnSide(pair, side, id) {
+    const other = side === 'left' ? 'right' : 'left';
+    return pair[other] === id
+        ? { left: pair.right, right: pair.left }
+        : { ...pair, [side]: id };
+}
+
+/** Where a key moves the divider to, or null for a key it doesn't use. */
+export function dividerAfterKey(position, key, shift = false) {
+    const step = shift ? DIVIDER_LARGE_STEP : DIVIDER_STEP;
+    const moved = {
+        ArrowLeft: position - step, ArrowDown: position - step, ArrowRight: position + step, ArrowUp: position + step,
+        PageDown: position - DIVIDER_LARGE_STEP, PageUp: position + DIVIDER_LARGE_STEP, Home: 0, End: 1,
+    }[key];
+    return moved === undefined ? null : clampPosition(moved);
+}
+
+/** A place across the map, inside it and without rounding dust. */
+export function clampPosition(position) {
+    return Math.round(Math.max(0, Math.min(1, position)) * 1000) / 1000;
 }

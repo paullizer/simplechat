@@ -13,6 +13,7 @@ from flask import abort, render_template, request
 from functions_authentication import login_required, user_required
 from functions_settings import get_settings, sanitize_settings_for_user
 from functions_shared_maps import get_shared_map_server_config
+from planetary_computer_settings import is_map_compare_enabled
 from swagger_wrapper import get_auth_security, swagger_route
 
 
@@ -52,4 +53,5 @@ def register_route_frontend_shared_maps(bp):
             document_id=document_id,
             workspace=workspace,
             as_of_version=int(version) if version.isdigit() and 0 < int(version) <= 10_000_000 else "",
+            can_compare=is_map_compare_enabled(settings),
         )

@@ -56,6 +56,71 @@
     pointer-events: none;
   }
 
+  .map-layers-compare {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    pointer-events: none;
+  }
+
+  .map-layers-divider {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 44px;
+    margin-left: -22px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: ew-resize;
+    pointer-events: auto;
+    touch-action: none;
+    outline: none;
+  }
+
+  .map-layers-divider::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 2px;
+    background: #fff;
+    box-shadow: 0 0 3px rgba(0, 0, 0, 0.8);
+  }
+
+  .map-layers-divider-grip {
+    position: relative;
+    width: 2.25rem;
+    height: 2.25rem;
+    padding: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .map-layers-divider:focus-visible .map-layers-divider-grip {
+    box-shadow: 0 0 0 0.25rem rgba(13, 110, 253, 0.6) !important;
+  }
+
+  .map-layers-side {
+    position: absolute;
+    top: 0.5rem;
+    max-width: calc(50% - 3.5rem);
+  }
+
+  .map-layers-side-left {
+    left: 3rem;
+  }
+
+  .map-layers-side-right {
+    right: 0.5rem;
+    text-align: right;
+  }
+
+  .map-layers-side-name {
+    width: 2.5rem;
+  }
+
   .shared-map-phase-dot {
     display: inline-block;
     width: 0.6rem;
@@ -98,6 +163,7 @@
       <div class="shared-map-canvas h-100" id="shared-map-canvas" tabindex="0" role="region"
            aria-label="Shared map. Arrow keys pan, plus and minus zoom, Escape closes details.">
         <div class="shared-map-credits text-truncate d-none" id="shared-map-imagery-credits"></div>
+        {% if can_compare %}<div class="map-layers-compare d-none" id="shared-map-divider"></div>{% endif %}
       </div>
       <div class="shared-map-popup card shadow-sm small p-2 d-none" id="shared-map-popup"></div>
     </div>
@@ -115,6 +181,7 @@
       </section>
       <section class="mb-3 d-none" aria-label="Imagery" id="shared-map-imagery-section">
         <h2 class="h6 text-uppercase text-muted small mb-2"><i class="bi bi-image me-1" aria-hidden="true"></i>Imagery</h2>
+        {% if can_compare %}<div id="shared-map-compare" class="d-none" role="group" aria-label="Compare"></div>{% endif %}
         <ul id="shared-map-imagery" class="list-unstyled mb-0"></ul>
         <p class="small text-muted mb-0">Only you see what you change here.</p>
       </section>

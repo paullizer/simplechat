@@ -1,7 +1,7 @@
 // test_v2_map_compare_logic.mjs
-// Version: 1.0.429
+// Version: 1.0.430
 // Implemented in: 1.0.429
-// Executes the real V2 compare rules: which two layers are compared, in which order dates are shown, what stands in
+// Executes the real compare rules of both interfaces, V2 and classic (from 1.0.430), with the same checks: which two layers are compared, in which order dates are shown, what stands in
 // for a layer that isn't on the version being shown, how the divider moves by key, that a comparison is kept without
 // touching the reader's own layer choices, and what a change card or an answer's map may ask to compare. The imagery
 // drawing is run too, to check that each layer is clipped to its own side and the canvas is always handed back.
@@ -10,9 +10,18 @@ import './test_support/tsResolve.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const compare = await import('../application/v2_ui/src/lib/mapCompare.ts');
+globalThis.window ??= globalThis;
+const classic = await import('../application/single_app/static/js/map-layers.js');
+const V2 = {
+    compare: await import('../application/v2_ui/src/lib/mapCompare.ts'),
+    prefs: await import('../application/v2_ui/src/lib/mapLayerPreferences.ts'),
+    view: await import('../application/v2_ui/src/components/chat/mapImagery.ts'),
+};
+const COPIES = {
+    V2,
+    classic: { compare: classic, prefs: classic, view: await import('../application/single_app/static/js/map-layers-view.js') },
+};
 const layers = await import('../application/v2_ui/src/lib/mapLayers.ts');
-const prefs = await import('../application/v2_ui/src/lib/mapLayerPreferences.ts');
 const inline = await import('../application/v2_ui/src/lib/inlineMaps.ts');
 const shared = await import('../application/v2_ui/src/lib/sharedMaps.ts');
 
@@ -31,7 +40,7 @@ const memory = () => {
     return { data, getItem: (key) => data.get(key) ?? null, setItem: (key, value) => data.set(key, value), removeItem: (key) => data.delete(key) };
 };
 
-const tests = {
+const checks = ({ compare, prefs, view }) => ({
     'dates are in order, and a layer without one is left out'() {
         assert.deepEqual(compare.datedLayers(MAP).map((entry) => [entry.layer.id, entry.label]), [
             ['L-0003', '1 Jun 2026'], ['L-0004', '1 Jul 2026'], ['L-0001', '1 Aug 2026'],
@@ -100,6 +109,47 @@ const tests = {
         prefs.saveMapLayerChoices('avery', 'map-1', prefs.NO_CHOICES, store, 3);
         assert.equal(store.data.size, 0);
     },
+    async 'each layer is drawn on its own side, and the canvas is always handed back'() {
+        const { createMapImagery } = view;
+        const drawn = [];
+        class XYZ { constructor(options) { Object.assign(this, options); } }
+        class Tile {
+            constructor() { this.handlers = {}; drawn.push(this); }
+            on(type, handler) { this.handlers[type] = handler; }
+            setVisible() {} setOpacity() {} setZIndex() {}
+        }
+        // A canvas at twice the screen's resolution.
+        const ol = {
+            source: { XYZ }, layer: { Tile }, proj: { fromLonLat: (point) => point },
+            render: { getRenderPixel: (_event, [x, y]) => [x * 2, y * 2] },
+        };
+        let renders = 0;
+        const imagery = createMapImagery(ol, { addLayer() {}, removeLayer() {}, getSize: () => [400, 200], render() { renders += 1; } }, { onExpired: () => true, onProblem() {} });
+        imagery.set(prefs.shownLayers(MAP, prefs.NO_CHOICES));
+        const frame = (index) => {
+            const calls = [];
+            const context = new Proxy({}, { get: (_target, name) => (...args) => calls.push([name, ...args]) });
+            drawn[index].handlers.prerender({ context });
+            drawn[index].handlers.postrender({ context });
+            return calls;
+        };
+        assert.deepEqual(frame(0), []);
+        const place = (id) => MAP.findIndex((layer) => layer.id === id);
+        imagery.compare({ left: 'L-0003', right: 'L-0001' }, 0.25);
+        assert.equal(renders, 1);
+        const left = frame(place('L-0003'));
+        assert.deepEqual(left.filter(([name]) => /To$/.test(name)), [['moveTo', 0, 0], ['lineTo', 200, 0], ['lineTo', 200, 400], ['lineTo', 0, 400]]);
+        assert.deepEqual([left[0][0], left.at(-2)[0], left.at(-1)[0]], ['save', 'clip', 'restore']);
+        assert.deepEqual(frame(place('L-0001')).filter(([name]) => name === 'moveTo'), [['moveTo', 200, 0]]);
+        assert.deepEqual(frame(place('L-0004')), []);
+        imagery.compare(null, 0.25);
+        assert.deepEqual(frame(place('L-0003')), []);
+    },
+});
+
+// The strip of dates, and what a message asks to compare, are V2's own.
+const { compare, prefs } = V2;
+const tests = {
     'a date chosen on its own hides the rest'() {
         const alone = prefs.chooseOnly(prefs.NO_CHOICES, MAP, 'L-0004');
         assert.deepEqual(prefs.shownLayers(MAP, alone).filter((layer) => layer.shown).map((layer) => layer.id), ['L-0004']);
@@ -135,43 +185,9 @@ const tests = {
         assert.deepEqual(map([june, july, august], { compare: { left: 'L-0002', right: 'L-0003' } }), { left: 'L-0002', right: 'L-0003' });
         assert.equal(map([june, july], { compare: { left: 'L-0002', right: 'L-0009' } }), null);
     },
-    async 'each layer is drawn on its own side, and the canvas is always handed back'() {
-        globalThis.window ??= globalThis;
-        const { createMapImagery } = await import('../application/v2_ui/src/components/chat/mapImagery.ts');
-        const drawn = [];
-        class XYZ { constructor(options) { Object.assign(this, options); } }
-        class Tile {
-            constructor() { this.handlers = {}; drawn.push(this); }
-            on(type, handler) { this.handlers[type] = handler; }
-            setVisible() {} setOpacity() {} setZIndex() {}
-        }
-        // A canvas at twice the screen's resolution.
-        const ol = {
-            source: { XYZ }, layer: { Tile }, proj: { fromLonLat: (point) => point },
-            render: { getRenderPixel: (_event, [x, y]) => [x * 2, y * 2] },
-        };
-        let renders = 0;
-        const imagery = createMapImagery(ol, { addLayer() {}, removeLayer() {}, getSize: () => [400, 200], render() { renders += 1; } }, { onExpired: () => true, onProblem() {} });
-        imagery.set(prefs.shownLayers(MAP, prefs.NO_CHOICES));
-        const frame = (index) => {
-            const calls = [];
-            const context = new Proxy({}, { get: (_target, name) => (...args) => calls.push([name, ...args]) });
-            drawn[index].handlers.prerender({ context });
-            drawn[index].handlers.postrender({ context });
-            return calls;
-        };
-        assert.deepEqual(frame(0), []);
-        const place = (id) => MAP.findIndex((layer) => layer.id === id);
-        imagery.compare({ left: 'L-0003', right: 'L-0001' }, 0.25);
-        assert.equal(renders, 1);
-        const left = frame(place('L-0003'));
-        assert.deepEqual(left.filter(([name]) => /To$/.test(name)), [['moveTo', 0, 0], ['lineTo', 200, 0], ['lineTo', 200, 400], ['lineTo', 0, 400]]);
-        assert.deepEqual([left[0][0], left.at(-2)[0], left.at(-1)[0]], ['save', 'clip', 'restore']);
-        assert.deepEqual(frame(place('L-0001')).filter(([name]) => name === 'moveTo'), [['moveTo', 200, 0]]);
-        assert.deepEqual(frame(place('L-0004')), []);
-        imagery.compare(null, 0.25);
-        assert.deepEqual(frame(place('L-0003')), []);
-    },
+    ...Object.fromEntries(Object.entries(COPIES).flatMap(([name, copy]) => (
+        Object.entries(checks(copy)).map(([check, run]) => [`${name}: ${check}`, run])
+    ))),
 };
 
 let failed = 0;

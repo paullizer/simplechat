@@ -2,6 +2,16 @@
 
 For feature-focused and fix-focused drill-downs by version, see [Features by Version](https://github.com/microsoft/simplechat/tree/main/docs/explanation/features) and [Fixes by Version](https://github.com/microsoft/simplechat/tree/main/docs/explanation/fixes).
 
+### **(v1.0.430)**
+
+#### New Features
+
+*   **Compare Two Dates on a Map in the Classic Interface**
+    *   A shared map's own page has **Compare two layers** under **Imagery**. Drag the divider, or move it with the arrow keys, to see one date on each side, with places and routes on top of both.
+    *   Each side has a list of the map's imagery with the dates in order.
+    *   When an agent compares two layers, **Open comparison** on its reply opens that page with the same two. Your browser remembers a comparison you set up, and the new interface uses the same one.
+    *   (Ref: `map-layers.js`, `map-layers-view.js`, `shared-map-viewer.js`, `shared_map_viewer.html`, `chat-inline-maps.js`, `test_classic_map_compare.py`, `MAP_RASTER_LAYERS.md`, [#2274](https://github.com/microsoft/simplechat/issues/2274))
+
 ### **(v1.0.429)**
 
 #### New Features

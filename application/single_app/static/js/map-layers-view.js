@@ -9,8 +9,9 @@
 // Every title, name and attribution is action output, so it is only ever written with textContent.
 
 import {
-    chooseBasemap, chooseLayer, hasChoices, layerDate, layerLegends, mapLayerTileTemplate, mapLayerTileToken, NO_CHOICES,
-    rampGradient, readMapLayerChoices, saveMapLayerChoices, shownLayers,
+    chooseBasemap, chooseLayer, clampPosition, comparableLayers, datedLayers, DIVIDER_START, dividerAfterKey, hasChoices, layerDate,
+    layerLegends, mapLayerTileTemplate, mapLayerTileToken, NO_CHOICES, putOnSide, rampGradient, readMapLayerChoices,
+    resolveComparePair, saveMapLayerChoices, shownLayers,
 } from './map-layers.js';
 
 /** OpenLayers' TileState.ERROR. */
@@ -43,6 +44,8 @@ export function layerExtent(ol, layer) {
 export function createMapImagery(ol, olMap, { onExpired, onProblem }) {
     const drawn = new Map();
     const timers = new Set();
+    let compared = null;
+    let divider = 0;
     let disposed = false;
 
     const expired = (id, entry) => {
@@ -102,6 +105,30 @@ export function createMapImagery(ol, olMap, { onExpired, onProblem }) {
         tile.setState(TILE_FAILED);
     };
 
+    /** Clip a layer to its side of the divider for as long as it is being drawn. */
+    const clipToSide = (id, olLayer) => {
+        let clipped = false;
+        olLayer.on('prerender', (event) => {
+            const side = compared?.left === id ? 'left' : compared?.right === id ? 'right' : null;
+            const { context } = event;
+            const [width = 0, height = 0] = olMap.getSize() ?? [];
+            clipped = Boolean(side && context);
+            if (!clipped) return;
+            const [from, to] = side === 'left' ? [0, width * divider] : [width * divider, width];
+            // The canvas can be scaled and turned, so each corner is asked for in its own pixels.
+            const corners = [[from, 0], [to, 0], [to, height], [from, height]].map((corner) => ol.render.getRenderPixel(event, corner));
+            context.save();
+            context.beginPath();
+            corners.forEach(([x, y], index) => (index ? context.lineTo(x, y) : context.moveTo(x, y)));
+            context.closePath();
+            context.clip();
+        });
+        olLayer.on('postrender', ({ context }) => {
+            if (clipped) context.restore();
+            clipped = false;
+        });
+    };
+
     const add = (layer) => {
         const source = new ol.source.XYZ({
             url: mapLayerTileTemplate(layer.tileToken),
@@ -115,6 +142,7 @@ export function createMapImagery(ol, olMap, { onExpired, onProblem }) {
             // Without this OpenLayers fills a far-out view with a great many of the layer's smallest-scale tiles.
             ...(layer.minZoom > 0 ? { minZoom: layer.minZoom - 1 } : {}),
         });
+        clipToSide(layer.id, olLayer);
         const entry = { layer: olLayer, source, token: layer.tileToken, waiting: false, untried: false, round: 0 };
         drawn.set(layer.id, entry);
         olMap.addLayer(olLayer);
@@ -148,6 +176,12 @@ export function createMapImagery(ol, olMap, { onExpired, onProblem }) {
                 entry.layer.setOpacity(layer.shownOpacity);
                 entry.layer.setZIndex(index + 1);
             });
+        },
+        /** Draw one layer left of a divider and one right of it, or with null every layer whole again. */
+        compare(pair, position) {
+            compared = pair;
+            divider = position;
+            olMap.render();
         },
         retry(layerId) {
             const entry = drawn.get(layerId);
@@ -215,24 +249,102 @@ function legendNode({ legend, titles }) {
     return details;
 }
 
+/** The line between two compared layers, with each side's label. `onChange` is told its place once it is let go of. */
+function createDivider(container, { onMove, onChange }) {
+    const line = make('div', 'map-layers-divider');
+    line.tabIndex = 0;
+    line.setAttribute('role', 'slider');
+    line.setAttribute('aria-label', 'Compare divider');
+    line.setAttribute('aria-orientation', 'horizontal');
+    line.setAttribute('aria-valuemin', '0');
+    line.setAttribute('aria-valuemax', '100');
+    const grip = make('span', 'map-layers-divider-grip btn btn-light border rounded-circle shadow');
+    grip.setAttribute('aria-hidden', 'true');
+    grip.append(make('i', 'bi bi-arrows'));
+    line.append(grip);
+    const labels = Object.fromEntries(['left', 'right'].map((side) => {
+        const label = make('div', `map-layers-side map-layers-side-${side} small bg-body border rounded shadow-sm px-2 py-1`);
+        label.setAttribute('role', 'group');
+        label.setAttribute('aria-label', side === 'left' ? 'Left side' : 'Right side');
+        return [side, label];
+    }));
+    container.replaceChildren(labels.left, labels.right, line);
+
+    let at = DIVIDER_START;
+    let names = ['', ''];
+    let held = false;
+    const place = (position) => {
+        at = position;
+        line.style.left = `${at * 100}%`;
+        line.setAttribute('aria-valuenow', String(Math.round(at * 100)));
+        line.setAttribute('aria-valuetext', `${Math.round(at * 100)}%, ${names[0]} on the left, ${names[1]} on the right`);
+    };
+    // The map listens to its whole area, so what the divider uses stops here and never pans it.
+    line.addEventListener('pointerdown', (event) => {
+        event.stopPropagation();
+        if (event.button !== 0) return;
+        held = true;
+        line.setPointerCapture(event.pointerId);
+    });
+    line.addEventListener('pointermove', (event) => {
+        if (!held) return;
+        const box = container.getBoundingClientRect();
+        place(clampPosition((event.clientX - box.left) / box.width));
+        onMove(at);
+    });
+    ['pointerup', 'pointercancel'].forEach((type) => line.addEventListener(type, () => {
+        if (held) onChange(at);
+        held = false;
+    }));
+    line.addEventListener('keydown', (event) => {
+        const next = dividerAfterKey(at, event.key, event.shiftKey);
+        if (next === null) return;
+        event.preventDefault();
+        event.stopPropagation();
+        place(next);
+        onMove(at);
+        onChange(at);
+    });
+    return {
+        show(left, right, position) {
+            names = [left, right].map((layer) => layerDate(layer)?.label ?? layer.title);
+            [[labels.left, left], [labels.right, right]].forEach(([label, layer]) => label.replaceChildren(
+                make('div', 'fw-semibold', layerDate(layer)?.label ?? 'No date'), make('div', 'text-muted text-break', layer.title),
+            ));
+            if (!held) place(position);
+            container.classList.remove('d-none');
+        },
+        hide: () => container.classList.add('d-none'),
+    };
+}
+
 /**
  * A map's imagery with its controls, for the shared map viewer and for a map in a message.
  *
  * `elements` are the places to write to: `background`, `imagery`, `legend`, `credits` and `reset`, a button.
  * What someone sets is how they see the map. It changes nothing on the map. `remember` names the person and
  * the map to keep the choices for in this browser; without it they last as long as the page.
+ * With `compare`, a place for its controls, and `divider`, a layer over the map, two layers can be compared. `asked` is
+ * the pair the page was opened to compare, which isn't remembered until the reader changes something about it.
  * `onBasemap` is told which background to draw. `onExpired` asks for the map to be read again, and answers
  * whether it will be.
  */
-export function createMapLayers({ ol, olMap, elements, remember = null, onBasemap, onExpired }) {
+export function createMapLayers({ ol, olMap, elements, remember = null, asked = null, onBasemap, onExpired }) {
     controlCount += 1;
     const prefix = `map-layers-${controlCount}`;
     const problems = {};
     let choices = remember ? readMapLayerChoices(remember.userId, remember.mapId) : NO_CHOICES;
     let map = { layers: [], basemaps: [], basemap: '' };
     let drawnBasemap = null;
+    let opened = asked;
 
-    const shown = () => shownLayers(map.layers, choices);
+    /** The comparison in use, or null. A layer that isn't there at this version has the closest date in its place. */
+    const comparison = () => {
+        const wanted = opened ? { ...opened, on: true, position: DIVIDER_START } : choices.compare;
+        const pair = elements.compare && wanted?.on ? resolveComparePair(map.layers, wanted) : null;
+        return pair ? { pair, wanted } : null;
+    };
+    const shown = () => shownLayers(map.layers, choices, comparison()?.pair ?? null);
     const far = (layer) => (olMap.getView().getZoom() ?? 0) <= layer.minZoom - 1;
     const imagery = createMapImagery(ol, olMap, {
         onExpired,
@@ -242,6 +354,18 @@ export function createMapLayers({ ol, olMap, elements, remember = null, onBasema
             renderNotes();
         },
     });
+
+    const setCompare = (compare) => {
+        opened = null;
+        choose({ ...choices, compare });
+    };
+    const divider = elements.divider ? createDivider(elements.divider, {
+        onMove: (position) => imagery.compare(comparison()?.pair ?? null, position),
+        onChange: (position) => {
+            const now = comparison();
+            if (now) setCompare({ ...now.wanted, position });
+        },
+    }) : null;
 
     const choose = (next) => {
         choices = next;
@@ -257,13 +381,69 @@ export function createMapLayers({ ol, olMap, elements, remember = null, onBasema
             drawnBasemap = basemap;
             onBasemap(basemap);
         }
-        elements.reset.classList.toggle('d-none', !hasChoices(choices));
+        drawCompare(layers);
+        elements.reset.classList.toggle('d-none', !hasChoices(choices) && !opened);
         const credits = layerCredits(layers);
         elements.credits.textContent = credits;
         elements.credits.classList.toggle('d-none', !credits);
         const legends = layerLegends(layers.filter((layer) => layer.shown && layer.tileToken).reverse());
         elements.legend.replaceChildren(...legends.map(legendNode));
         renderNotes();
+    }
+
+    function drawCompare(layers) {
+        if (!elements.compare) return;
+        const now = comparison();
+        imagery.compare(now?.pair ?? null, now?.wanted.position ?? DIVIDER_START);
+        if (now) {
+            const side = (id) => layers.find((layer) => layer.id === id);
+            divider.show(side(now.pair.left), side(now.pair.right), now.wanted.position);
+        } else {
+            divider.hide();
+        }
+    }
+
+    /** The Compare button, and a list of dates for each side while it is on. */
+    function renderCompare() {
+        if (!elements.compare) return;
+        const now = comparison();
+        const layers = comparableLayers(map.layers);
+        elements.compare.classList.toggle('d-none', layers.length < 2);
+        const button = make('button', `btn btn-sm mb-2 ${now ? 'btn-primary' : 'btn-outline-primary'}`);
+        button.type = 'button';
+        button.setAttribute('aria-pressed', String(Boolean(now)));
+        const icon = make('i', 'bi bi-layout-split me-1');
+        icon.setAttribute('aria-hidden', 'true');
+        button.append(icon, 'Compare two layers');
+        button.addEventListener('click', () => {
+            const last = now?.wanted ?? choices.compare;
+            const pair = resolveComparePair(map.layers, last ?? null);
+            setCompare({ ...(last ?? pair), on: !now, position: last?.position ?? DIVIDER_START });
+            renderControls();
+            elements.compare.querySelector('button').focus();
+        });
+        // Dates in order, oldest first, then the layers that have none.
+        const dated = datedLayers(map.layers);
+        const options = [
+            ...dated.map(({ layer, label }) => [layer.id, `${label}: ${layer.title}`]),
+            ...layers.filter((layer) => !dated.some((entry) => entry.layer.id === layer.id)).map((layer) => [layer.id, layer.title]),
+        ];
+        const sides = now ? ['left', 'right'].map((side) => {
+            const row = make('div', 'd-flex align-items-center gap-2 mb-2');
+            const label = make('label', 'small flex-shrink-0 map-layers-side-name', side === 'left' ? 'Left' : 'Right');
+            const select = make('select', 'form-select form-select-sm');
+            select.id = label.htmlFor = `${prefix}-compare-${side}`;
+            select.append(...options.map(([id, text]) => new Option(text, id, false, id === now.pair[side])));
+            select.addEventListener('change', () => {
+                const { position } = comparison().wanted;
+                setCompare({ ...putOnSide(now.pair, side, select.value), on: true, position });
+                renderControls();
+                document.getElementById(select.id).focus();
+            });
+            row.append(label, select);
+            return row;
+        }) : [];
+        elements.compare.replaceChildren(button, ...sides);
     }
 
     /** What is said under a layer. It is written apart from the controls, so a slider being moved stays in place. */
@@ -294,7 +474,8 @@ export function createMapLayers({ ol, olMap, elements, remember = null, onBasema
         check.type = 'checkbox';
         check.id = `${prefix}-${layer.id}`;
         check.checked = Boolean(layer.tileToken) && layer.shown;
-        check.disabled = !layer.tileToken;
+        // While two layers are compared, those two are what is shown.
+        check.disabled = !layer.tileToken || Boolean(comparison());
         const label = make('label', 'form-check-label small flex-grow-1 text-break');
         label.htmlFor = check.id;
         const scenes = layer.source.items.length > 1 ? ` · ${layer.source.items.length} scenes` : '';
@@ -365,10 +546,12 @@ export function createMapLayers({ ol, olMap, elements, remember = null, onBasema
         elements.background.replaceChildren(...options);
         // The top layer is listed first, as it lies on the map.
         elements.imagery.replaceChildren(...shown().reverse().map(layerRow));
+        renderCompare();
         renderNotes();
     }
 
     elements.reset.addEventListener('click', () => {
+        opened = null;
         choose(NO_CHOICES);
         renderControls();
         // The button is gone now, so the keyboard goes on from the background it reset.

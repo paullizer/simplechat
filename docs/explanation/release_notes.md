@@ -2,6 +2,18 @@
 
 For feature-focused and fix-focused drill-downs by version, see [Features by Version](https://github.com/microsoft/simplechat/tree/main/docs/explanation/features) and [Fixes by Version](https://github.com/microsoft/simplechat/tree/main/docs/explanation/fixes).
 
+### **(v1.0.427)**
+
+#### New Features
+
+*   **Imagery on Maps in the Classic Interface**
+    *   The classic interface now draws the imagery layers agents add to maps, on a shared map's own page and on maps in messages.
+    *   Beside a shared map, or under **Layers** on a map in a message, switch the background, show or hide each layer, set its opacity, zoom to it, and read its date and legend. Only you see what you change.
+    *   On a shared map your browser remembers your choices, and the new interface uses the same ones.
+    *   Change cards now say when an agent added, changed or removed imagery, or set the background.
+    *   A shared map with its background set to none no longer asks for background tiles.
+    *   (Ref: `map-layers.js`, `map-layers-view.js`, `shared-map-viewer.js`, `chat-inline-maps.js`, `shared_map_viewer.html`, `test_classic_map_layers.py`, `MAP_RASTER_LAYERS.md`, [#2268](https://github.com/microsoft/simplechat/issues/2268))
+
 ### **(v1.0.407)**
 
 #### New Features

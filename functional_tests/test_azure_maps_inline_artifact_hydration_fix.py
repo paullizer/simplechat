@@ -92,9 +92,9 @@ def test_inline_maps_shows_container_before_initialization():
     # #912 toggles d-none on whether any map card was added, after the cards
     # are appended and before any map is initialized.
     remove_fragment = 'container.classList.toggle("d-none", container.children.length === 0);'
-    append_fragment = 'pendingMaps.push({ card, mapElement, popupElement, payload });'
-    initialize_fragment = 'initializeOpenLayersMap(mapElement, popupElement, payload);'
-    fit_fragment = 'fitViewToFeatures(olRef, vectorSource, view, payload, features.length);'
+    append_fragment = 'pendingMaps.push({ card, mapElement, popupElement, payload, readAgain });'
+    initialize_fragment = 'initializeOpenLayersMap(card, mapElement, popupElement, payload, readAgain);'
+    fit_fragment = 'fitViewToFeatures(olRef, vectorSource, view, payload, features.length, mapLayers);'
 
     if remove_fragment not in content:
         print(f"  FAIL: Missing visibility fragment: {remove_fragment}")

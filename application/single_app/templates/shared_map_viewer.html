@@ -34,6 +34,28 @@
     overflow-y: auto;
   }
 
+  .map-layers-ramp {
+    height: 0.6rem;
+  }
+
+  .map-layers-swatch {
+    width: 0.75rem;
+    height: 0.75rem;
+  }
+
+  .shared-map-credits {
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    z-index: 1;
+    max-width: 100%;
+    background: rgba(0, 0, 0, 0.6);
+    color: #fff;
+    font-size: 0.65rem;
+    padding: 0.1rem 0.4rem;
+    pointer-events: none;
+  }
+
   .shared-map-phase-dot {
     display: inline-block;
     width: 0.6rem;
@@ -74,7 +96,9 @@
   <div class="row g-3 shared-map-viewer">
     <div class="col-lg-9 h-100">
       <div class="shared-map-canvas h-100" id="shared-map-canvas" tabindex="0" role="region"
-           aria-label="Shared map. Arrow keys pan, plus and minus zoom, Escape closes details."></div>
+           aria-label="Shared map. Arrow keys pan, plus and minus zoom, Escape closes details.">
+        <div class="shared-map-credits text-truncate d-none" id="shared-map-imagery-credits"></div>
+      </div>
       <div class="shared-map-popup card shadow-sm small p-2 d-none" id="shared-map-popup"></div>
     </div>
     <div class="col-lg-3 h-100 shared-map-side">
@@ -85,12 +109,23 @@
         </div>
         <input type="range" class="form-range" id="shared-map-timeline" min="1" max="1" value="1">
       </section>
+      <section class="mb-3" aria-label="Background">
+        <h2 class="h6 text-uppercase text-muted small mb-2"><i class="bi bi-map me-1" aria-hidden="true"></i>Background</h2>
+        <div id="shared-map-background" role="radiogroup" aria-label="Background"></div>
+      </section>
+      <section class="mb-3 d-none" aria-label="Imagery" id="shared-map-imagery-section">
+        <h2 class="h6 text-uppercase text-muted small mb-2"><i class="bi bi-image me-1" aria-hidden="true"></i>Imagery</h2>
+        <ul id="shared-map-imagery" class="list-unstyled mb-0"></ul>
+        <p class="small text-muted mb-0">Only you see what you change here.</p>
+      </section>
+      <button type="button" class="btn btn-link btn-sm p-0 mb-3 d-none" id="shared-map-layers-reset">Reset background and imagery</button>
       <section class="mb-3" aria-label="Phases">
         <h2 class="h6 text-uppercase text-muted small mb-2"><i class="bi bi-layers me-1" aria-hidden="true"></i>Phases</h2>
         <div id="shared-map-phases" class="d-flex flex-column gap-1"></div>
       </section>
       <section class="mb-3" aria-label="Legend">
         <h2 class="h6 text-uppercase text-muted small mb-2">Legend</h2>
+        <div id="shared-map-imagery-legend"></div>
         <div id="shared-map-legend" class="d-flex flex-wrap gap-1"></div>
       </section>
       <section class="mb-3" aria-label="History">

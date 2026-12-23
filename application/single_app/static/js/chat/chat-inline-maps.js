@@ -1,9 +1,15 @@
 // chat-inline-maps.js
 import { fetchAgentCitationArtifact } from "./chat-citations.js";
 import { escapeHtml } from "./chat-utils.js";
+import { basemapName, basemapOptions, NO_BASEMAP, readMapLayers } from "../map-layers.js";
+import { createMapLayers } from "../map-layers-view.js";
 
 const AZURE_MAPS_RENDER_TYPE = "azure_maps_openlayers";
 const AZURE_MAPS_TILE_PROXY_PATH = "/api/azure-maps/tile";
+// The backgrounds a map in a message can have (INLINE_BASEMAPS in inline_map_payload.py).
+const INLINE_BASEMAPS = ["microsoft.base.road", "microsoft.imagery"];
+// Above every imagery layer.
+const FEATURES_Z_INDEX = 1000;
 const SHARED_MAP_CHANGE_RENDER_TYPE = "shared_map_change";
 const SHARED_MAP_ID_PATTERN = /^map-[0-9a-f]{20}$/;
 const SHARED_MAP_PHASE_COLOR_PATTERN = /^#[0-9a-f]{3,8}$/i;
@@ -236,7 +242,8 @@ function normalizeAzureMapsResult(result) {
     const markers = normalizeMarkers(payload.markers);
     const areas = normalizeAreas(payload.areas);
     const paths = normalizePaths(payload.paths);
-    if (markers.length === 0 && areas.length === 0 && paths.length === 0) {
+    const layers = readMapLayers(payload.layers);
+    if (markers.length === 0 && areas.length === 0 && paths.length === 0 && layers.length === 0) {
         return null;
     }
 
@@ -247,6 +254,7 @@ function normalizeAzureMapsResult(result) {
             markers,
             paths,
             areas,
+            layers,
             view: normalizeView(payload.view || {}, markers, areas, paths),
         },
     };
@@ -382,12 +390,13 @@ function createPathFeature(olRef, path) {
     return feature;
 }
 
-function fitViewToFeatures(olRef, vectorSource, view, payload, featureCount) {
-    if (!payload.view?.fit_to_features || featureCount === 0) {
+/** Fits the features, or the imagery of a map that has none. */
+function fitViewToFeatures(olRef, vectorSource, view, payload, featureCount, mapLayers) {
+    const extent = featureCount > 0 ? vectorSource.getExtent() : mapLayers.extent();
+    if (!payload.view?.fit_to_features || !extent) {
         return;
     }
 
-    const extent = vectorSource.getExtent();
     const extentIsEmpty = typeof olRef.extent?.isEmpty === "function"
         ? olRef.extent.isEmpty(extent)
         : false;
@@ -402,21 +411,35 @@ function fitViewToFeatures(olRef, vectorSource, view, payload, featureCount) {
     });
 }
 
-function initializeOpenLayersMap(mapElement, popupElement, payload) {
+/** The background a map was made with. */
+function inlineBasemap(template) {
+    return new URLSearchParams(template.slice(template.indexOf("?") + 1)).get("tilesetId") || INLINE_BASEMAPS[0];
+}
+
+/** The map's own tile address, asking for another background. Everything else in it stays as it was. */
+function inlineTileTemplate(template, basemap) {
+    if (basemap === inlineBasemap(template) || !INLINE_BASEMAPS.includes(basemap)) {
+        return template;
+    }
+    const others = template.slice(AZURE_MAPS_TILE_PROXY_PATH.length + 1).split("&").filter((part) => !part.startsWith("tilesetId="));
+    return `${AZURE_MAPS_TILE_PROXY_PATH}?${[...others, `tilesetId=${basemap}`].join("&")}`;
+}
+
+function initializeOpenLayersMap(card, mapElement, popupElement, payload, readAgain) {
     const olRef = window.ol;
     if (!olRef?.Map || !olRef?.layer?.Tile || !olRef?.source?.XYZ) {
         throw new Error("OpenLayers is not available.");
     }
 
-    const tileLayer = new olRef.layer.Tile({
-        source: new olRef.source.XYZ({
-            url: payload.tile_url_template.trim(),
-            // OpenLayers renders attributions as HTML, and this text comes from a tool result.
-            attributions: escapeHtml(payload.tile_attribution || ""),
-            crossOrigin: "anonymous",
-            maxZoom: payload.view?.max_zoom || 15,
-        }),
+    const template = payload.tile_url_template.trim();
+    const tileSource = (basemap) => new olRef.source.XYZ({
+        url: inlineTileTemplate(template, basemap),
+        // OpenLayers renders attributions as HTML, and this text comes from a tool result.
+        attributions: escapeHtml(payload.tile_attribution || ""),
+        crossOrigin: "anonymous",
+        maxZoom: payload.view?.max_zoom || 15,
     });
+    const tileLayer = new olRef.layer.Tile({ source: tileSource(inlineBasemap(template)) });
 
     const vectorSource = new olRef.source.Vector();
     const features = [];
@@ -437,6 +460,7 @@ function initializeOpenLayersMap(mapElement, popupElement, payload) {
 
     const vectorLayer = new olRef.layer.Vector({
         source: vectorSource,
+        zIndex: FEATURES_Z_INDEX,
     });
 
     const overlay = new olRef.Overlay({
@@ -462,6 +486,35 @@ function initializeOpenLayersMap(mapElement, popupElement, payload) {
             : undefined,
     });
 
+    const place = (name) => card.querySelector(`[data-map-layers="${name}"]`);
+    let drawnBasemap = inlineBasemap(template);
+    const mapLayers = createMapLayers({
+        ol: olRef,
+        olMap: map,
+        elements: {
+            background: place("background"), imagery: place("imagery"), legend: place("legend"),
+            credits: place("credits"), reset: place("reset"),
+        },
+        onBasemap(basemap) {
+            if (basemap !== drawnBasemap) {
+                drawnBasemap = basemap;
+                tileLayer.setSource(basemap === NO_BASEMAP ? null : tileSource(basemap));
+            }
+        },
+        // Tile tokens run out while the page is open. Reading the stored map again brings new ones.
+        onExpired() {
+            if (!readAgain) return false;
+            readAgain().then((result) => {
+                if (result) update(result.map_payload.layers);
+            });
+            return true;
+        },
+    });
+    const update = (layers) => mapLayers.update({
+        layers, basemaps: basemapOptions(INLINE_BASEMAPS, inlineBasemap(template)), basemap: inlineBasemap(template),
+    });
+    update(payload.layers || []);
+
     map.on("click", (event) => {
         const feature = map.forEachFeatureAtPixel(event.pixel, (selectedFeature) => selectedFeature);
         if (!feature) {
@@ -481,10 +534,10 @@ function initializeOpenLayersMap(mapElement, popupElement, payload) {
 
     requestAnimationFrame(() => {
         map.updateSize();
-        fitViewToFeatures(olRef, vectorSource, view, payload, features.length);
+        fitViewToFeatures(olRef, vectorSource, view, payload, features.length, mapLayers);
         requestAnimationFrame(() => {
             map.updateSize();
-            fitViewToFeatures(olRef, vectorSource, view, payload, features.length);
+            fitViewToFeatures(olRef, vectorSource, view, payload, features.length, mapLayers);
         });
     });
 }
@@ -506,6 +559,7 @@ function createMapCard(result, messageId, index) {
     const markerCount = Array.isArray(payload.markers) ? payload.markers.length : 0;
     const pathCount = Array.isArray(payload.paths) ? payload.paths.length : 0;
     const areaCount = Array.isArray(payload.areas) ? payload.areas.length : 0;
+    const layerCount = Array.isArray(payload.layers) ? payload.layers.length : 0;
     const summaryText = payload.summary || result.summary || "Interactive Azure Maps visualization.";
 
     card.innerHTML = `
@@ -522,7 +576,18 @@ function createMapCard(result, messageId, index) {
         <div class="inline-map-shell">
             <div class="inline-map-canvas" id="${mapId}"></div>
             <div class="inline-map-popup"></div>
+            <div class="inline-map-credits text-truncate d-none" data-map-layers="credits"></div>
         </div>
+        <details class="inline-map-layers">
+            <summary>${layerCount > 0 ? `Layers (${layerCount} imagery)` : "Layers"}</summary>
+            <div class="inline-map-layers-controls">
+                <div data-map-layers="background" role="radiogroup" aria-label="Background"></div>
+                <ul class="list-unstyled mt-2 mb-0" data-map-layers="imagery" aria-label="Imagery"></ul>
+                <div data-map-layers="legend"></div>
+                <button type="button" class="btn btn-link btn-sm p-0 d-none" data-map-layers="reset">Reset background and imagery</button>
+                <div class="small text-muted">Only you see what you change here.</div>
+            </div>
+        </details>
         <div class="inline-map-footer">
             <span>${escapeHtml(payload.map_provider === "azure_maps" ? "Azure Maps" : "Map")}</span>
             <span class="inline-map-footer-separator">•</span>
@@ -537,6 +602,9 @@ function createMapCard(result, messageId, index) {
             badgesContainer.appendChild(createBadge("Paths", pathCount));
         }
         badgesContainer.appendChild(createBadge("Areas", areaCount));
+        if (layerCount > 0) {
+            badgesContainer.appendChild(createBadge("Imagery", layerCount));
+        }
         if (payload.tileset_id) {
             badgesContainer.appendChild(createBadge("Tiles", payload.tileset_id));
         }
@@ -550,7 +618,8 @@ function createMapCard(result, messageId, index) {
     };
 }
 
-function sharedMapChangeHeadline(change) {
+function sharedMapChangeHeadline(change, result) {
+    const layers = result.layer_changes && typeof result.layer_changes === "object" ? result.layer_changes : {};
     const phase = change.phase && typeof change.phase === "object" ? change.phase : null;
     switch (change.action) {
         case "create_map":
@@ -561,6 +630,15 @@ function sharedMapChangeHeadline(change) {
             return "Updated a feature";
         case "retract_feature":
             return "Retracted a feature";
+        case "add_layer":
+            return Number(layers.added) > 0 ? "Added an imagery layer" : "That imagery was already on the map";
+        case "update_layer":
+            return Number(layers.updated) > 0 ? "Changed an imagery layer" : "No change to the imagery";
+        case "remove_layer":
+            return Number(layers.removed) > 0 ? "Removed an imagery layer" : "No change to the imagery";
+        case "update_map":
+            return typeof result.basemap === "string" && result.basemap
+                ? `Set the background to ${basemapName(result.basemap)}` : "No change to the background";
         case "show":
             return "Showed the shared map";
         default: {
@@ -597,7 +675,7 @@ function createSharedMapChangeCard(citation, conversationId) {
     title.textContent = String(change.title || "Shared map");
     const headline = document.createElement("div");
     headline.className = "small text-muted";
-    headline.textContent = sharedMapChangeHeadline(change);
+    headline.textContent = sharedMapChangeHeadline(change, result);
     copy.append(title, headline);
     header.append(icon, copy);
 
@@ -687,16 +765,18 @@ export async function renderInlineAzureMaps(messageElement, agentCitations = [],
 
         const { card, mapElement, popupElement, payload } = createMapCard(result, messageId, index);
         container.appendChild(card);
-        pendingMaps.push({ card, mapElement, popupElement, payload });
+        const readAgain = citation?.artifact_id && conversationId
+            ? () => hydrateAzureMapsCitation(conversationId, citation.artifact_id) : null;
+        pendingMaps.push({ card, mapElement, popupElement, payload, readAgain });
 
         renderedCount += 1;
     }
 
     container.classList.toggle("d-none", container.children.length === 0);
 
-    pendingMaps.forEach(({ card, mapElement, popupElement, payload }) => {
+    pendingMaps.forEach(({ card, mapElement, popupElement, payload, readAgain }) => {
         try {
-            initializeOpenLayersMap(mapElement, popupElement, payload);
+            initializeOpenLayersMap(card, mapElement, popupElement, payload, readAgain);
         } catch (error) {
             console.warn("Failed to initialize inline Azure Maps visualization", error);
             const mapShell = card.querySelector(".inline-map-shell");
